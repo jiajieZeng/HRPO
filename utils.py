@@ -328,6 +328,13 @@ def process_qa_answer(pred: str) -> str:
 
 
 def process_gsm8k(batch):
+    def normalize_answer(answer):
+        if answer is None:
+            return ""
+        answer = str(answer)
+        parsed = extract_hash_answer(answer)
+        return parsed if parsed is not None else answer
+
     prompts = [[
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": q.strip()},
@@ -335,7 +342,7 @@ def process_gsm8k(batch):
 
     return {
         "prompt": prompts,
-        "answer": [extract_hash_answer(a) for a in batch["answer"]]
+        "answer": [normalize_answer(a) for a in batch["answer"]]
     }
 
 

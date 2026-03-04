@@ -1,7 +1,15 @@
+import builtins
+_original_import = builtins.__import__   # 保存原始 __import__
+
 import unsloth
 from unsloth import is_bfloat16_supported
 from unsloth import FastLanguageModel, PatchFastRL
 PatchFastRL("GRPO", FastLanguageModel)
+
+# unsloth_zoo 的 deepseek_v3_moe 会用 patched_import 替换 builtins.__import__，
+# 导致 torch.compile(fullgraph=True) 在追踪时遇到不支持的 builtin 而报错。
+# 本项目不使用 DeepSeek V3，恢复原始 __import__ 即可解决。
+builtins.__import__ = _original_import
 
 import os
 import argparse

@@ -467,22 +467,76 @@ QWEN2_INPUTS_DOCSTRING = r"""
 
 
 class ThinkingResidualLambda(nn.Module):
+    """
+    可学习的衰减系数模块，用于控制 latent reasoning 混合时当前 token embedding 的保留比例。
+
+    在 thinking_residual 混合公式中：
+        x_hat = a_t * embeds + sqrt(1 - a_t^2 + eps) * (i_t * residual)
+    本模块负责计算其中的 a_t，a_t 越大表示越"保留当前 token 的语义"，
+    a_t 越小则越多地混入上一步的 latent 状态。
+
+    核心设计：
+    - Lambda：shape (hidden_size,) 的可学习参数，经过 softplus 变换确保为正，
+      作为每个隐藏维度的"基础衰减速率"。
+    - r_t：由外部 gate_r 门计算的调制系数（shape 与 embeds 相同），
+      r_t 越大则衰减越强（a_t 越小），r_t 越小则衰减越弱（a_t 越接近 1）。
+    - c = 8.0：全局缩放常数，控制 Lambda 对 a_t 的整体影响幅度。
+
+    前向公式：
+        a_t = exp( -c * softplus(-Lambda) * r_t )
+    softplus(-Lambda) 将 Lambda 映射到正数域，避免出现负衰减率。
+    """
+
+    # 全局缩放常数，控制衰减强度的上限
     c = 8.0
 
     def __init__(self, config: Qwen2Config):
         super().__init__()
+        # 每个隐藏维度独立的可学习衰减参数，shape: (hidden_size,)
         self.Lambda = nn.Parameter(torch.randn(config.hidden_size))
 
     def reset_lambda_parameters(
             self, r_min=0.9, r_max=0.999
         ):
+        """
+        初始化 Lambda 参数，使得在 r_t=1 时 a_t 均匀分布于 [r_min, r_max]。
+
+        推导过程：
+          令目标 a_t = r（r 均匀采样自 [r_min, r_max]），r_t = 1 时有：
+            r = exp(-c * softplus(-Lambda))
+          反解 Lambda：
+            softplus(-Lambda) = -ln(r) / c
+            => -Lambda = log(r^(-1/c) - 1)
+            => Lambda  = -log(r^(-1/c) - 1)
+        初始化后，a_t 的初始值域覆盖 [r_min, r_max]，
+        r_min 越接近 1 说明初始时 latent 残差影响越弱，模型从较小的 latent 混合开始学习。
+
+        Args:
+            r_min: a_t 初始值的下界，默认 0.9
+            r_max: a_t 初始值的上界，默认 0.999
+        """
         with torch.no_grad():
+            # 第一步：在 [r_min, r_max] 均匀采样，暂存于 Lambda
             nn.init.uniform_(self.Lambda, a=r_min, b=r_max)
+            # 第二步：将采样值 r 反解为对应的 Lambda 参数值
             self.Lambda.data.copy_(
                 - torch.log((self.Lambda ** (-1. / self.c) ) - 1)
             )
 
     def forward(self, r_t):
+        """
+        根据门控系数 r_t 计算当前 token embedding 的保留比例 a_t。
+
+        Args:
+            r_t: 由 gate_r 门计算的调制系数，shape: (..., hidden_size)，值域 (0, 1)。
+                 r_t 越大 → a_t 越小 → 当前 token embedding 保留比例越低，混入更多 latent 状态。
+                 r_t 越小 → a_t 越接近 1 → 几乎完全保留当前 token embedding。
+
+        Returns:
+            a_t: 衰减系数，shape 与 r_t 相同，值域 (0, 1)。
+        """
+        # softplus(-Lambda) 将 Lambda 映射到正数域，保证衰减率为正
+        # a_t = exp(-c * softplus(-Lambda) * r_t)
         a_t = torch.exp(
             - self.c * nn.functional.softplus(-self.Lambda, beta=1, threshold=20) * r_t
         )
@@ -514,9 +568,24 @@ class Qwen2Model(Qwen2PreTrainedModel):
         self.rotary_emb = Qwen2RotaryEmbedding(config=config)
         self.gradient_checkpointing = False
 
+        # ── HRPO 新增：latent reasoning 门控模块 ──────────────────────────────
+        # 以下三个模块**不属于**原始 Qwen2 结构，是 HRPO 在 Qwen2Model 级别注入的。
+        # 它们位于所有 Transformer 层之外（embedding 层之后、layers 之前调用），
+        # 负责在 token embedding 进入 Transformer 主干之前，将上一步的
+        # latent reasoning 向量混合进来。
+        #
+        # 三个组件的角色：
+        #   gate_r (重置门)：根据当前 token embedding 计算"应该衰减多少历史 latent"
+        #   gate_i (输入门)：根据当前 token embedding 决定"历史 latent 中有多少被写入"
+        #   Lambda (衰减系数模块)：将 gate_r 的输出映射为最终的保留比例 a_t
+        #
+        # 训练时通过 PEFT 的 modules_to_save 机制保存为全参数可训练模块
+        # （见 hrpo_gsm8k.py 的 get_peft_model 调用），并在 patch.py 中
+        # 为它们单独设置比 LoRA 参数更大的学习率。
         self.thinking_residual_gate_r = nn.Linear(config.hidden_size, config.hidden_size)
         self.thinking_residual_gate_i = nn.Linear(config.hidden_size, config.hidden_size)
         self.thinking_residual_Lambda = ThinkingResidualLambda(config)
+        # ─────────────────────────────────────────────────────────────────────
 
         # Initialize weights and apply final processing
         self.post_init()
@@ -528,9 +597,57 @@ class Qwen2Model(Qwen2PreTrainedModel):
         self.embed_tokens = value
 
     def thinking_residual(self, embeds, residual, eps=1e-8):
+        """
+        将上一步的 latent reasoning 向量（residual）混合到当前 token embedding（embeds）中。
+
+        混合公式：
+            r_t = σ(W_r · embeds)            # 重置门：决定对历史衰减的力度
+            i_t = σ(W_i · embeds)            # 输入门：决定历史 latent 的写入比例
+            a_t = Λ(r_t)                     # 当前 token embedding 的保留系数，值域 (0,1)
+            x_hat = a_t * embeds + √(1 - a_t² + ε) * (i_t * residual)
+
+        其中 √(1 - a_t²) 保证混合后向量的 L2 范数近似不变（单位球面插值风格）。
+
+        Args:
+            embeds:   当前 token 的词嵌入，shape: (*, hidden_size)
+            residual: 上一 decode 步的 latent reasoning 向量，shape 与 embeds 相同。
+                      在推理时来自 generation/utils.py 计算的概率加权嵌入期望；
+                      在训练时来自采样阶段收集的 thinking_embeds 张量。
+            eps:      数值稳定项，防止 √(1 - a_t²) 中出现负数。
+
+        Returns:
+            x_hat (torch.Tensor): 混合后的 embedding，shape 与 embeds 相同，
+                                  直接替代原始词嵌入送入 Transformer 主干。
+            a_t   (torch.Tensor): 保留系数，shape 与 embeds 相同，
+                                  由调用方（unsloth/models/llama.py）回传用于
+                                  记录 embeds_ratio 指标。
+
+        调用位置（均在 unsloth/models/llama.py 中，Qwen2 复用该实现）：
+
+        1. 训练前向 LlamaModel_fast_forward（L663-668）：
+               thinking_mask = kwargs.get('thinking_mask')
+               if thinking_mask is not None:
+                   new_inputs_embeds[thinking_mask] = self.thinking_residual(
+                       inputs_embeds[thinking_mask], thinking_embeds[thinking_mask],
+                   )[0]
+           ──仅在 thinking_mask==True 的位置（thinking 阶段 token）做混合，
+             答案阶段（#### 之后）的 token 保持原始 embedding 不变。
+
+        2. 推理前向 LlamaModel_fast_forward_inference（L944-949）：
+               X_hat, a_t = self.model.thinking_residual(
+                   X, last_thinking_states.unsqueeze(1),
+               )
+               X[is_thinking] = X_hat[is_thinking].to(X.dtype)
+           ──逐 token 生成，每步将上一步的概率加权嵌入期望混入当前 token，
+             当 is_thinking==False（已输出 ####）时停止混合。
+        """
+        # 重置门：由当前 token embedding 计算，输出值域 (0,1)
         r_t = torch.sigmoid(self.thinking_residual_gate_r(embeds))
+        # 输入门：控制历史 latent 中有多少比例被写入，输出值域 (0,1)
         i_t = torch.sigmoid(self.thinking_residual_gate_i(embeds))
+        # 衰减系数：a_t 越大越保留当前 token embedding，越小越混入 latent
         a_t = self.thinking_residual_Lambda(r_t)
+        # 球面插值风格的混合：保证混合后 L2 范数近似守恒
         return a_t * embeds + torch.sqrt(1 - a_t.pow(2) + eps) * (i_t * residual), a_t
 
     @add_start_docstrings_to_model_forward(QWEN2_INPUTS_DOCSTRING)

@@ -1,0 +1,5 @@
+/experiments
+*.txt
+/.cursor
+__pycache__
+*.log

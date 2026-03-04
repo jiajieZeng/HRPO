@@ -1,7 +1,12 @@
+import builtins
+_original_import = builtins.__import__
+
 import unsloth
 from unsloth import is_bfloat16_supported
 from unsloth import FastLanguageModel, PatchFastRL
 PatchFastRL("GRPO", FastLanguageModel)
+
+builtins.__import__ = _original_import  # 恢复原始 __import__，避免 torch.compile 报错
 
 import os
 import json

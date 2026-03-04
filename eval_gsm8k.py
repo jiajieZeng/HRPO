@@ -5,21 +5,70 @@ import os
 import json
 import torch
 from datetime import datetime
-from datasets import load_dataset
+from pathlib import Path
+from datasets import load_dataset, load_from_disk, Dataset, DatasetDict
 from transformers import GenerationConfig
 from tqdm import tqdm
 
 from utils import *
 
 
+def _load_local_gsm8k_test(dataset_root: str) -> Dataset:
+    """从本地路径加载 GSM8K 测试集，支持 save_to_disk 目录和常见文件格式。"""
+    path = Path(dataset_root).expanduser().resolve()
+    if not path.exists():
+        raise FileNotFoundError(f"dataset_root does not exist: {path}")
+
+    if path.is_file():
+        files = [str(path)]
+    else:
+        try:
+            maybe_dataset = load_from_disk(str(path))
+            if isinstance(maybe_dataset, DatasetDict):
+                if "test" not in maybe_dataset:
+                    raise ValueError(f"split 'test' not found in {path}")
+                return maybe_dataset["test"]
+            return maybe_dataset
+        except Exception:
+            patterns = [
+                "**/test.jsonl",
+                "**/test.json",
+                "**/test.parquet",
+                "**/test.csv",
+                "**/test-*.parquet",
+                "**/test-*.jsonl",
+                "**/test_*.parquet",
+            ]
+            files = []
+            for pattern in patterns:
+                files.extend(str(p) for p in path.glob(pattern))
+            files = sorted(set(files))
+
+    if not files:
+        raise ValueError(
+            f"Cannot find local test files under {path}. "
+            "Supported: json/jsonl/parquet/csv, or datasets.save_to_disk directory."
+        )
+
+    suffixes = {Path(f).suffix.lower() for f in files}
+    if suffixes.issubset({".json", ".jsonl"}):
+        return load_dataset("json", data_files={"test": files})["test"]
+    if suffixes == {".parquet"}:
+        return load_dataset("parquet", data_files={"test": files})["test"]
+    if suffixes == {".csv"}:
+        return load_dataset("csv", data_files={"test": files})["test"]
+    raise ValueError(f"Mixed or unsupported dataset files: {sorted(suffixes)}")
+
+
 def evaluate_model(
     model_path: str,
-    adapter_path: str,
-    temperature: float,
-    is_inference: bool,
+    adapter_path: str = None,
+    temperature: float = 0.5,
+    is_inference: bool = True,
     batch_size: int = 4,
     num_samples: int = None,
     save_results: bool = True,
+    dataset_root: str = None,
 ):
     model, tokenizer = FastLanguageModel.from_pretrained(
         model_name = model_path,
@@ -27,14 +76,26 @@ def evaluate_model(
         load_in_4bit = False,
         fast_inference = False,
     )
-    model.answer_start = ANSWER_START
+    # 关键区别：
+    # - LoRA(HRPO)评测：使用 "####" 作为 thinking -> answer 的切换标记
+    # - Base model 评测：禁用该切换，避免进入未训练的 latent residual 推理分支
+    use_hrpo_inference = adapter_path is not None
+    model.answer_start = ANSWER_START if use_hrpo_inference else ""
+    print(f"Generation mode: {'hrpo_lora' if use_hrpo_inference else 'base_model'}")
     tokenizer.padding_side = "left"
     tokenizer.pad_token = tokenizer.eos_token
 
-    model.load_adapter(adapter_path)
+    if adapter_path:
+        model.load_adapter(adapter_path)
     model = FastLanguageModel.for_inference(model)
 
-    dataset = load_dataset('openai/gsm8k', 'main')['test']
+    if dataset_root:
+        dataset = _load_local_gsm8k_test(dataset_root)
+        print(f"Loaded local GSM8K test set from: {Path(dataset_root).expanduser().resolve()}")
+    else:
+        dataset = load_dataset('openai/gsm8k', 'main')['test']
+        print("Loaded GSM8K test set from HuggingFace: openai/gsm8k")
+
     if num_samples and len(dataset) > num_samples:
         dataset = dataset.shuffle(seed=42).select(range(num_samples))
     total_samples = len(dataset)
@@ -136,12 +197,19 @@ def evaluate_model(
         'accuracy': accuracy,
         'correct': correct,
         'total': total,
-        'model_path': adapter_path,
+        'model_path': model_path,
+        'adapter_path': adapter_path,
         'timestamp': datetime.now().isoformat()
     }
 
     if save_results:
-        save_path = adapter_path + "/eval_results.json"
+        if adapter_path:
+            save_path = adapter_path + "/eval_results.json"
+        else:
+            model_name = Path(model_path).name
+            save_dir = Path("experiments") / "base_eval" / model_name
+            save_dir.mkdir(parents=True, exist_ok=True)
+            save_path = str(save_dir / "eval_results.json")
         with open(save_path, 'w') as f:
             json.dump({'metrics': metrics, 'results': results}, f, indent=2)
         print(f"\nResults saved to {save_path}")
@@ -152,21 +220,75 @@ def evaluate_model(
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser()
-    parser.add_argument("--greedy", type=bool, default=True)
+    parser.add_argument("--greedy", dest="greedy", action="store_true")
+    parser.add_argument("--no-greedy", dest="greedy", action="store_false")
+    parser.set_defaults(greedy=True)
     parser.add_argument("--batch_size", type=int, default=32)
-    parser.add_argument("--checkpoint_path", type=str, default=None)
+    parser.add_argument(
+        "--checkpoint_path",
+        type=str,
+        default=None,
+        help="LoRA checkpoint path. Leave empty to evaluate base model only.",
+    )
+    parser.add_argument(
+        "--model_path",
+        type=str,
+        default=None,
+        help="Base model path or model id. If omitted, infer from checkpoint path.",
+    )
+    parser.add_argument(
+        "--dataset_root",
+        type=str,
+        default=None,
+        help="Local GSM8K dataset path. If omitted, uses openai/gsm8k online.",
+    )
+    parser.add_argument(
+        "--temperature",
+        type=float,
+        default=None,
+        help="Sampling temperature. If omitted and checkpoint_path exists, infer from checkpoint name; otherwise use 0.5.",
+    )
     args = parser.parse_args()
 
-    base_model = None
     checkpoint_path = args.checkpoint_path
+    if checkpoint_path is not None and not os.path.isdir(checkpoint_path):
+        raise FileNotFoundError(f"checkpoint_path does not exist: {checkpoint_path}")
+
+    base_model = args.model_path
     base_models = ["Qwen/Qwen2.5-1.5B-Instruct", "Qwen/Qwen2.5-3B-Instruct"]
-    for model in base_models:
-        if model.split('/')[-1] in checkpoint_path:
-            base_model = model
-    temperature = float(checkpoint_path.split('-temp')[-1].split('/')[0])
+    if base_model is None and checkpoint_path is not None:
+        for model in base_models:
+            if model.split('/')[-1] in checkpoint_path:
+                base_model = model
+                break
+    if base_model is None:
+        raise ValueError(
+            "Cannot infer base model from checkpoint_path. "
+            "Please pass --model_path explicitly."
+        )
+
+    if args.temperature is not None:
+        temperature = args.temperature
+    elif checkpoint_path is not None:
+        temperature = float(checkpoint_path.split('-temp')[-1].split('/')[0])
+    else:
+        temperature = 0.5
+
     print(checkpoint_path, base_model, temperature)
 
-    if 'eval_results.json' not in os.listdir(checkpoint_path):
+    if checkpoint_path is None:
+        print(f"Starting GSM8k base-model evaluation on {base_model}")
+        metrics = evaluate_model(
+            model_path=base_model,
+            adapter_path=None,
+            temperature=temperature,
+            is_inference=args.greedy,
+            batch_size=args.batch_size,
+            num_samples=None,
+            save_results=True,
+            dataset_root=args.dataset_root,
+        )
+    elif 'eval_results.json' not in os.listdir(checkpoint_path):
         print(f"Starting GSM8k evaluation on {checkpoint_path}")
         metrics = evaluate_model(
             model_path=base_model,
@@ -176,4 +298,7 @@ if __name__ == "__main__":
             batch_size=args.batch_size,
             num_samples=None,
             save_results=True,
+            dataset_root=args.dataset_root,
         )
+    else:
+        print(f"Skip evaluation because eval_results.json already exists: {checkpoint_path}")

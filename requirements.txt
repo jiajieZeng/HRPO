@@ -187,6 +187,7 @@ uvicorn==0.34.0
 uvloop==0.21.0
 vllm==0.7.3
 wandb==0.19.8
+unsloth_zoo>=2025.3.17
 watchfiles==1.0.4
 wcwidth==0.2.13
 websockets==15.0.1

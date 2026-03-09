@@ -3,6 +3,7 @@ from unsloth import FastLanguageModel
 
 import os
 import json
+import time
 import torch
 from datetime import datetime
 from pathlib import Path
@@ -69,6 +70,7 @@ def evaluate_model(
     num_samples: int = None,
     save_results: bool = True,
     dataset_root: str = None,
+    speed_only: bool = False,
 ):
     model, tokenizer = FastLanguageModel.from_pretrained(
         model_name = model_path,
@@ -104,6 +106,11 @@ def evaluate_model(
     results = []
     correct = 0
     total = 0
+    per_sample_seconds = []
+    batch_generate_seconds = []
+    total_generated_tokens = 0
+    total_prompt_tokens = 0
+    eval_start_time = time.perf_counter()
 
     progress_bar = tqdm(
         total=total_samples,
@@ -111,7 +118,10 @@ def evaluate_model(
         unit="examples",
         dynamic_ncols=True,
     )
-    progress_bar.set_postfix({'acc': '0.00%', 'correct': '0'})
+    if speed_only:
+        progress_bar.set_postfix({"tok/s": "0.00", "sec/sample": "0.000"})
+    else:
+        progress_bar.set_postfix({'acc': '0.00%', 'correct': '0'})
 
     # Process samples in batches
     for i in range(0, total_samples, batch_size):
@@ -143,9 +153,14 @@ def evaluate_model(
         prompt_ids, prompt_mask = prompt_inputs["input_ids"], prompt_inputs["attention_mask"]
         prompt_ids = prompt_ids.to(model.device)
         prompt_mask = prompt_mask.to(model.device)
+        prompt_lengths = prompt_mask.sum(dim=1).tolist()
         prompt_length = prompt_ids.size(1)
+        total_prompt_tokens += int(sum(prompt_lengths))
 
         # Generate responses
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
+        gen_start_time = time.perf_counter()
         outputs = model.generate(
             prompt_ids, attention_mask=prompt_mask, 
             generation_config=GenerationConfig(
@@ -156,9 +171,23 @@ def evaluate_model(
             processing_class=tokenizer,
             is_inference=is_inference,
         )
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
+        gen_seconds = time.perf_counter() - gen_start_time
+        batch_generate_seconds.append(gen_seconds)
+        sample_seconds = gen_seconds / max(current_batch_size, 1)
+        per_sample_seconds.extend([sample_seconds] * current_batch_size)
 
         # Process each generated response
         for j, output in enumerate(outputs):
+            generated_ids = output[prompt_length:]
+            generated_token_count = int((generated_ids != tokenizer.pad_token_id).sum().item())
+            total_generated_tokens += generated_token_count
+
+            if speed_only:
+                total += 1
+                continue
+
             response = tokenizer.decode(output[prompt_length:])
             response = response.split(
                 tokenizer.special_tokens_map['eos_token']
@@ -186,20 +215,85 @@ def evaluate_model(
             total += 1
 
         progress_bar.update(current_batch_size)
-        progress_bar.set_postfix({
-            'acc': f'{(correct/total)*100:.2f}%',
-            'correct': f'{correct}/{total}',
-        })
+        if speed_only:
+            total_gen_seconds = sum(batch_generate_seconds)
+            tok_per_sec = (
+                total_generated_tokens / total_gen_seconds if total_gen_seconds > 0 else 0.0
+            )
+            avg_sec_per_sample = (
+                sum(per_sample_seconds) / len(per_sample_seconds) if per_sample_seconds else 0.0
+            )
+            progress_bar.set_postfix({
+                "tok/s": f"{tok_per_sec:.2f}",
+                "sec/sample": f"{avg_sec_per_sample:.3f}",
+            })
+        else:
+            progress_bar.set_postfix({
+                'acc': f'{(correct/total)*100:.2f}%',
+                'correct': f'{correct}/{total}',
+            })
 
     progress_bar.close()
-    accuracy = correct / total if total > 0 else 0
+    total_eval_seconds = time.perf_counter() - eval_start_time
+    total_gen_seconds = sum(batch_generate_seconds)
+
+    def _percentile(values, q):
+        if not values:
+            return 0.0
+        values = sorted(values)
+        idx = int(round((len(values) - 1) * q))
+        return float(values[idx])
+
+    avg_sec_per_sample = (
+        sum(per_sample_seconds) / len(per_sample_seconds) if per_sample_seconds else 0.0
+    )
+    avg_gen_sec_per_batch = (
+        total_gen_seconds / len(batch_generate_seconds) if batch_generate_seconds else 0.0
+    )
+    tok_per_sec_gen_only = (
+        total_generated_tokens / total_gen_seconds if total_gen_seconds > 0 else 0.0
+    )
+    tok_per_sec_end_to_end = (
+        total_generated_tokens / total_eval_seconds if total_eval_seconds > 0 else 0.0
+    )
+    samples_per_sec = total / total_eval_seconds if total_eval_seconds > 0 else 0.0
+
+    speed_metrics = {
+        "speed_only": speed_only,
+        "total_eval_seconds": total_eval_seconds,
+        "total_generate_seconds": total_gen_seconds,
+        "samples_per_second": samples_per_sec,
+        "generated_tokens_total": total_generated_tokens,
+        "prompt_tokens_total": total_prompt_tokens,
+        "tokens_per_second_generate_only": tok_per_sec_gen_only,
+        "tokens_per_second_end_to_end": tok_per_sec_end_to_end,
+        "avg_seconds_per_sample": avg_sec_per_sample,
+        "p50_seconds_per_sample": _percentile(per_sample_seconds, 0.50),
+        "p95_seconds_per_sample": _percentile(per_sample_seconds, 0.95),
+        "avg_generate_seconds_per_batch": avg_gen_sec_per_batch,
+        "per_sample_seconds": per_sample_seconds,
+    }
+
+    print("\n=== Speed Metrics ===")
+    print(f"total_eval_seconds: {speed_metrics['total_eval_seconds']:.4f}")
+    print(f"total_generate_seconds: {speed_metrics['total_generate_seconds']:.4f}")
+    print(f"samples_per_second: {speed_metrics['samples_per_second']:.4f}")
+    print(f"generated_tokens_total: {speed_metrics['generated_tokens_total']}")
+    print(f"tokens_per_second_generate_only: {speed_metrics['tokens_per_second_generate_only']:.4f}")
+    print(f"tokens_per_second_end_to_end: {speed_metrics['tokens_per_second_end_to_end']:.4f}")
+    print(f"avg_seconds_per_sample: {speed_metrics['avg_seconds_per_sample']:.6f}")
+    print(f"p50_seconds_per_sample: {speed_metrics['p50_seconds_per_sample']:.6f}")
+    print(f"p95_seconds_per_sample: {speed_metrics['p95_seconds_per_sample']:.6f}")
+
+    accuracy = correct / total if (total > 0 and not speed_only) else None
     metrics = {
         'accuracy': accuracy,
         'correct': correct,
         'total': total,
         'model_path': model_path,
         'adapter_path': adapter_path,
-        'timestamp': datetime.now().isoformat()
+        'timestamp': datetime.now().isoformat(),
+        'speed': speed_metrics,
     }
 
     if save_results:
@@ -248,6 +342,11 @@ if __name__ == "__main__":
         default=None,
         help="Sampling temperature. If omitted and checkpoint_path exists, infer from checkpoint name; otherwise use 0.5.",
     )
+    parser.add_argument(
+        "--speed_only",
+        action="store_true",
+        help="Only output speed metrics (token/s, seconds/sample, total time), skip accuracy computation.",
+    )
     args = parser.parse_args()
 
     checkpoint_path = args.checkpoint_path
@@ -287,6 +386,7 @@ if __name__ == "__main__":
             num_samples=None,
             save_results=True,
             dataset_root=args.dataset_root,
+            speed_only=args.speed_only,
         )
     elif 'eval_results.json' not in os.listdir(checkpoint_path):
         print(f"Starting GSM8k evaluation on {checkpoint_path}")
@@ -299,6 +399,7 @@ if __name__ == "__main__":
             num_samples=None,
             save_results=True,
             dataset_root=args.dataset_root,
+            speed_only=args.speed_only,
         )
     else:
         print(f"Skip evaluation because eval_results.json already exists: {checkpoint_path}")

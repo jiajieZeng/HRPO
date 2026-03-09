@@ -102,9 +102,12 @@ def preprocess_gsm8k(split="train", chunk_size=1000, dataset_root=None) -> Datas
 
 def main(args):
     """训练入口：构建模型与训练器，加载数据并启动 GRPO 训练。"""
+    use_thinking_residual = bool(args.use_thinking_residual)
+    mode_tag = "hrpo" if use_thinking_residual else "grpo"
+
     # 实验目录按关键超参数命名，避免不同配置互相覆盖
     exp_name = (f"./experiments/{args.model_name.split('/')[-1]}-gsm8k-group{args.group_size}"
-                f"-lora{args.lora_rank}-rmin{args.residual_r_min}-temp{args.temperature}")
+                f"-lora{args.lora_rank}-rmin{args.residual_r_min}-temp{args.temperature}-{mode_tag}")
     if os.path.exists(exp_name) and len(os.listdir(exp_name)) > 0:
         print(f"Experiment {exp_name} already exists. Exiting...")
         exit()
@@ -116,10 +119,19 @@ def main(args):
         load_in_8bit = False,
         fast_inference = False,
     )
-    model.answer_start = ANSWER_START
+    if use_thinking_residual:
+        model.answer_start = ANSWER_START
 
     tokenizer.padding_side = "left"
     tokenizer.pad_token = tokenizer.eos_token
+
+    modules_to_save = None
+    if use_thinking_residual:
+        modules_to_save = [
+            "thinking_residual_gate_r",
+            "thinking_residual_gate_i",
+            "thinking_residual_Lambda",
+        ]
 
     # 为基础模型注入 LoRA 适配器，并保留残差门控相关模块可训练
     model = FastLanguageModel.get_peft_model(
@@ -129,18 +141,15 @@ def main(args):
             "q_proj", "k_proj", "v_proj", "o_proj",
             "gate_proj", "up_proj", "down_proj",
         ],
-        modules_to_save = [
-            "thinking_residual_gate_r",
-            "thinking_residual_gate_i",
-            "thinking_residual_Lambda",
-        ], 
+        modules_to_save = modules_to_save,
         lora_alpha = args.lora_rank * 2,
         use_gradient_checkpointing = "unsloth",
         random_state = args.seed,
     )
-    model.model.model.thinking_residual_Lambda.reset_lambda_parameters(
-        r_min = args.residual_r_min, r_max = args.residual_r_max,
-    )
+    if use_thinking_residual:
+        model.model.model.thinking_residual_Lambda.reset_lambda_parameters(
+            r_min = args.residual_r_min, r_max = args.residual_r_max,
+        )
 
     # GRPO 训练参数配置
     training_args = GRPOConfig(
@@ -181,11 +190,13 @@ def main(args):
         args = training_args,
         train_dataset = dataset,
     )
-    patch_trainer_optimizer(
-        trainer,
-        args.lr_residual_gate,
-        args.lr_residual_Lambda,
-    )
+    trainer.use_thinking_residual = use_thinking_residual
+    if use_thinking_residual:
+        patch_trainer_optimizer(
+            trainer,
+            args.lr_residual_gate,
+            args.lr_residual_Lambda,
+        )
     # 启动训练
     trainer.train()
 
@@ -221,6 +232,13 @@ if __name__ == "__main__":
         help="Local GSM8K path (file or directory). If omitted, will download openai/gsm8k.",
     )
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--use_thinking_residual",
+        type=int,
+        default=0,
+        choices=[0, 1],
+        help="1: HRPO latent reasoning; 0: vanilla GRPO path.",
+    )
     args = parser.parse_args()
 
     # "Qwen/Qwen2.5-1.5B-Instruct"

@@ -3301,8 +3301,9 @@ class GenerationMixin:
             model_inputs.update({"output_hidden_states": output_hidden_states} if output_hidden_states else {})
 
             # prepare is_thinking and last_thinking_states for latent reasoning
-            model_inputs.update({"is_thinking": is_thinking} if is_thinking is not None else {})
-            model_inputs.update({"last_thinking_states": last_thinking_states} if last_thinking_states is not None else {})
+            if return_thinking_embeds:
+                model_inputs.update({"is_thinking": is_thinking} if is_thinking is not None else {})
+                model_inputs.update({"last_thinking_states": last_thinking_states} if last_thinking_states is not None else {})
 
             if is_prefill:
                 outputs = self(**model_inputs, return_dict=True)
@@ -3364,21 +3365,22 @@ class GenerationMixin:
             if streamer is not None:
                 streamer.put(next_tokens.cpu())
 
-            strs = processing_class.batch_decode(input_ids[:, input_len:])
-            is_thinking = [self.answer_start not in s for s in strs]
-            last_thinking_states = torch.einsum(
-                'bv,vd->bd', probs, self.get_input_embeddings().weight
-            )
-            last_thinking_states /= torch.sqrt((probs ** 2).sum(-1, keepdim=True)).to(last_thinking_states.dtype)
+            if return_thinking_embeds:
+                strs = processing_class.batch_decode(input_ids[:, input_len:])
+                is_thinking = [self.answer_start not in s for s in strs]
+                last_thinking_states = torch.einsum(
+                    'bv,vd->bd', probs, self.get_input_embeddings().weight
+                )
+                last_thinking_states /= torch.sqrt((probs ** 2).sum(-1, keepdim=True)).to(last_thinking_states.dtype)
 
-            if return_thinking_embeds and outputs.hidden_states is not None:
-                thinking_embeds.append(outputs.hidden_states[0].unsqueeze(1))
-                thinking_mask.append(
-                    torch.tensor(outputs.hidden_states[1], device=input_ids.device).unsqueeze(1)
-                )
-                embeds_ratio.append(
-                    torch.tensor(outputs.hidden_states[2], device=input_ids.device).unsqueeze(1)
-                )
+                if outputs.hidden_states is not None:
+                    thinking_embeds.append(outputs.hidden_states[0].unsqueeze(1))
+                    thinking_mask.append(
+                        torch.tensor(outputs.hidden_states[1], device=input_ids.device).unsqueeze(1)
+                    )
+                    embeds_ratio.append(
+                        torch.tensor(outputs.hidden_states[2], device=input_ids.device).unsqueeze(1)
+                    )
 
             unfinished_sequences = unfinished_sequences & ~stopping_criteria(input_ids, scores)
             this_peer_finished = unfinished_sequences.max() == 0

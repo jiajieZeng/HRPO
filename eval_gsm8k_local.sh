@@ -13,6 +13,7 @@ DATASET_ROOT="/root/autodl-tmp/datasets/gsm8k"
 EVAL_MODE="base"
 CHECKPOINT_PATH="/root/autodl-tmp/HRPO/experiments/Qwen2.5-1.5B-Instruct-gsm8k-group4-lora32-rmin0.98-temp0.5/checkpoint-500"
 TEMPERATURE=0.5
+SPEED_ONLY=1
 
 # A800 单卡评测
 CUDA_DEVICES=0
@@ -55,6 +56,10 @@ EXTRA_ARGS=(
   --temperature "$TEMPERATURE"
 )
 
+if [[ "$SPEED_ONLY" == "1" ]]; then
+  EXTRA_ARGS+=(--speed_only)
+fi
+
 if [[ "$EVAL_MODE" == "lora" ]]; then
   if [[ ! -d "$CHECKPOINT_PATH" ]]; then
     echo "[ERROR] CHECKPOINT_PATH directory not found: $CHECKPOINT_PATH"
@@ -76,6 +81,7 @@ echo "[INFO] DATASET_ROOT=$DATASET_ROOT"
 echo "[INFO] CUDA_VISIBLE_DEVICES=$CUDA_DEVICES"
 echo "[INFO] BATCH_SIZE=$BATCH_SIZE"
 echo "[INFO] TEMPERATURE=$TEMPERATURE"
+echo "[INFO] SPEED_ONLY=$SPEED_ONLY"
 echo "[INFO] OMP_NUM_THREADS=$OMP_NUM_THREADS"
 echo "[INFO] HF_HUB_OFFLINE=$HF_HUB_OFFLINE"
 echo "[INFO] HF_DATASETS_OFFLINE=$HF_DATASETS_OFFLINE"

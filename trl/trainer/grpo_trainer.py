@@ -531,6 +531,9 @@ class GRPOTrainer(Trainer):
             prompt_ids = prompt_ids[:, -self.max_prompt_length :]
             prompt_mask = prompt_mask[:, -self.max_prompt_length :]
 
+        thinking_embeds, thinking_mask = None, None
+        embeds_ratio = torch.zeros((prompt_ids.size(0), 1), dtype=torch.float32, device=device)
+
         # Generate completions using either vLLM or regular generation
         if self.args.use_vllm:
             # First, have main process load weights if needed
@@ -560,13 +563,22 @@ class GRPOTrainer(Trainer):
             prompt_completion_ids = torch.cat([prompt_ids, completion_ids], dim=1)
         else:
             # Regular generation path
+            use_thinking_residual = getattr(self, "use_thinking_residual", True)
             with unwrap_model_for_generation(self.model, self.accelerator) as unwrapped_model:
-                prompt_completion_ids, thinking_embeds, thinking_mask, embeds_ratio = unwrapped_model.generate(
-                    prompt_ids, attention_mask=prompt_mask, 
-                    generation_config=self.generation_config,
-                    processing_class=self.processing_class,
-                    return_thinking_embeds=True,
-                )
+                if use_thinking_residual:
+                    prompt_completion_ids, thinking_embeds, thinking_mask, embeds_ratio = unwrapped_model.generate(
+                        prompt_ids, attention_mask=prompt_mask,
+                        generation_config=self.generation_config,
+                        processing_class=self.processing_class,
+                        return_thinking_embeds=True,
+                    )
+                else:
+                    prompt_completion_ids = unwrapped_model.generate(
+                        prompt_ids, attention_mask=prompt_mask,
+                        generation_config=self.generation_config,
+                        processing_class=self.processing_class,
+                        return_thinking_embeds=False,
+                    )
 
             # Compute prompt length and extract completion ids
             prompt_length = prompt_ids.size(1)

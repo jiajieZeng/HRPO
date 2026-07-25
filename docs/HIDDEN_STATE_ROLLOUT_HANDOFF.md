@@ -35,7 +35,7 @@ MATH 数据至少需要以下字段：
 - `solution`：参考解答，可为空但字段应存在；
 - 可选字段：`subject`、`level`、`unique_id`。
 
-本地目录可以包含 `train.jsonl`、`test.jsonl`、`train.json` 或 `test.json`。运行脚本不再绑定旧服务器路径，必须显式设置 `DATASET_NAME`。
+本地目录可以包含 `train.jsonl`、`test.jsonl`、`train.json` 或 `test.json`。仓库已提交原实验实际使用的固定 500 题清单 `data/math_500_questions.jsonl`；复现实验时优先将 `DATASET_NAME` 指向该文件。
 
 ## 先做 smoke test
 
@@ -43,7 +43,7 @@ MATH 数据至少需要以下字段：
 conda activate hrpo
 
 MODEL_PATH=/data/models/NEW_MODEL \
-DATASET_NAME=/data/datasets/MATH \
+DATASET_NAME="$PWD/data/math_500_questions.jsonl" \
 NUM_QUESTIONS=2 \
 ANSWERS_PER_QUESTION=2 \
 MAX_NEW_TOKENS=256 \
@@ -67,7 +67,7 @@ outputs/math_qwen25_7b_rollout_500q_8a_hidden_states_smoke/
 conda activate hrpo
 
 MODEL_PATH=/data/models/NEW_MODEL \
-DATASET_NAME=/data/datasets/MATH \
+DATASET_NAME="$PWD/data/math_500_questions.jsonl" \
 DATASET_SPLIT=test \
 NUM_QUESTIONS=500 \
 ANSWERS_PER_QUESTION=8 \
@@ -95,7 +95,7 @@ RUN_TAG=new_model_500q_8a \
 
 ```bash
 MODEL_PATH=/data/models/NEW_MODEL \
-DATASET_NAME=/data/datasets/MATH \
+DATASET_NAME="$PWD/data/math_500_questions.jsonl" \
 OUTPUT_DIR="$PWD/outputs/math_qwen25_7b_rollout_500q_8a_hidden_states_new_model_500q_8a" \
 ./resume_math_500_rollout_save_hidden_states.sh
 ```

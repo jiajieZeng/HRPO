@@ -32,13 +32,13 @@ def load_analysis_dataset(
         if dataset_path.is_file():
             suffix = dataset_path.suffix.lower()
             if suffix == ".json":
-                dataset = load_dataset("json", data_files=str(dataset_path))[split]
+                dataset = load_dataset("json", data_files={split: str(dataset_path)})[split]
             elif suffix == ".jsonl":
-                dataset = load_dataset("json", data_files=str(dataset_path))[split]
+                dataset = load_dataset("json", data_files={split: str(dataset_path)})[split]
             elif suffix == ".csv":
-                dataset = load_dataset("csv", data_files=str(dataset_path))[split]
+                dataset = load_dataset("csv", data_files={split: str(dataset_path)})[split]
             elif suffix in {".parquet", ".pq"}:
-                dataset = load_dataset("parquet", data_files=str(dataset_path))[split]
+                dataset = load_dataset("parquet", data_files={split: str(dataset_path)})[split]
             else:
                 raise ValueError(f"Unsupported local dataset file format: {dataset_path}")
         else:

@@ -8,3 +8,7 @@ outputs/math_qwen25_7b_rollout_500q_8a_hidden_states_20260406_105031/alternative
 outputs/math_qwen25_7b_rollout_500q_8a_hidden_states_20260406_105031/alternative_similarity_cka_story_500q_20260407/
 outputs/math_qwen25_7b_all_rollout_progress_20260406_044842/
 outputs/math_qwen25_7b_rollout_500q_8a_hidden_states_20260406_105031/hidden_state_talks_report_20260407/
+*.png
+*.pdf
+*.jpg
+*.svg

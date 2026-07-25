@@ -1,0 +1,15 @@
+# HRPO vis backend does not require third-party Python packages.
+# This file exists to make the runtime contract explicit.
+#
+# Python requirement:
+#   Python >= 3.10
+#
+# Optional:
+# - numpy is NOT required by the vis runtime itself.
+# - plotly Python is NOT required.
+# - dash / flask / pandas are NOT required.
+#
+# Frontend note:
+# - The page currently loads Plotly.js from CDN in static/index.html.
+# - For offline environments, vendor plotly.min.js into vis/static/
+#   and update the script tag accordingly.

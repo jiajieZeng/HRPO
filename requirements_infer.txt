@@ -1,0 +1,25 @@
+# Inference-only dependencies for run_gsm8k_analysis.py
+# Versions already present in requirements.txt are kept aligned here.
+
+accelerate==1.5.2
+datasets==3.4.1
+safetensors==0.5.3
+scikit-learn==1.6.1
+sentencepiece==0.2.0
+tokenizers==0.21.1
+tqdm==4.67.1
+numpy==1.26.4
+requests==2.32.3
+
+# Install a CUDA-compatible build for the target server when the default wheel
+# is not appropriate.
+torch
+
+# Needed for model loading / generation when not relying solely on the vendored source tree.
+transformers
+
+# Needed for plots.
+matplotlib
+
+# Needed for UMAP projection.
+umap-learn

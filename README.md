@@ -5,6 +5,11 @@ This repository provides the PyTorch implementation for the preprint **Hybrid La
 <img src=assets/intro.png width=1000>
 
 
+## Hidden-state rollout and analysis
+
+The repository also contains a model-agnostic rollout pipeline that saves response hidden states and a compact knowledge base from the 500-question, 8-answer MATH analysis. For cloning to a new server, using a new model, and reproducing the analysis, start with the [Chinese handoff guide](docs/HIDDEN_STATE_ROLLOUT_HANDOFF.md).
+
+
 ## Train Qwen with HRPO
 
 To train Qwen using the HRPO framework on your chosen dataset, run the corresponding script. For example, to train on GSM8K:

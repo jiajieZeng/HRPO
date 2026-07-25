@@ -1,14 +1,56 @@
-*.pt
-*.zip
+# Python/editor caches
 __pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.idea/
+.vscode/
+
+# Local credentials and machine-specific configuration
+.env
+.env.*
+auth.json
+auth.txt
+*.pem
+*.key
+
+# Logs, archives, and generated media
 *.log
-outputs/math_qwen25_7b_rollout_500q_8a_hidden_states_20260406_105031/first_round_exploration_bundle_20260407/
-outputs/math_qwen25_7b_rollout_500q_8a_hidden_states_20260406_105031/alternative_similarity_report_20260407/
-outputs/math_qwen25_7b_rollout_500q_8a_hidden_states_20260406_105031/alternative_similarity_report_500q_20260407/
-outputs/math_qwen25_7b_rollout_500q_8a_hidden_states_20260406_105031/alternative_similarity_cka_story_500q_20260407/
-outputs/math_qwen25_7b_all_rollout_progress_20260406_044842/
-outputs/math_qwen25_7b_rollout_500q_8a_hidden_states_20260406_105031/hidden_state_talks_report_20260407/
+*.zip
+*.tar
+*.tar.gz
 *.png
-*.pdf
 *.jpg
+*.jpeg
 *.svg
+*.pdf
+
+# Model/training artifacts
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+checkpoint-*/
+wandb/
+runs/
+prefix_hidden_state_mlp/outputs/
+prefix_hidden_state_mlp/segment_outputs/
+prefix_hidden_state_mlp/transformer_outputs/
+vis/build/
+
+# Legacy one-off scripts contain machine-specific endpoints/credentials and are
+# not part of the portable rollout pipeline.
+gsm8k_analysis/old/
+
+# Rollout outputs are normally local and can be tens of gigabytes. Keep only
+# the compact Markdown knowledge base from the canonical 500x8 analysis run.
+outputs/*
+!outputs/math_qwen25_7b_rollout_500q_8a_hidden_states_20260406_105031/
+outputs/math_qwen25_7b_rollout_500q_8a_hidden_states_20260406_105031/*
+!outputs/math_qwen25_7b_rollout_500q_8a_hidden_states_20260406_105031/hidden_state_action_composition_report_20260407/
+outputs/math_qwen25_7b_rollout_500q_8a_hidden_states_20260406_105031/hidden_state_action_composition_report_20260407/*
+!outputs/math_qwen25_7b_rollout_500q_8a_hidden_states_20260406_105031/hidden_state_action_composition_report_20260407/*.md
+!outputs/math_qwen25_7b_rollout_500q_8a_hidden_states_20260406_105031/hidden_state_action_composition_report_20260407/cases/
+outputs/math_qwen25_7b_rollout_500q_8a_hidden_states_20260406_105031/hidden_state_action_composition_report_20260407/cases/*
+!outputs/math_qwen25_7b_rollout_500q_8a_hidden_states_20260406_105031/hidden_state_action_composition_report_20260407/cases/*.md

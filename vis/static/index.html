@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>HRPO Route Explorer</title>
+    <link rel="stylesheet" href="./styles.css" />
+    <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+  </head>
+  <body>
+    <div class="page-shell">
+      <header class="hero">
+        <div class="hero-copy">
+          <p class="eyebrow">HRPO / Hidden-State Analysis</p>
+          <h1 id="app-title">Route Composition Explorer</h1>
+          <p id="app-subtitle" class="hero-subtitle"></p>
+        </div>
+        <div class="hero-meta">
+          <div class="meta-card">
+            <span class="meta-label">Source</span>
+            <span id="source-root" class="meta-value"></span>
+          </div>
+          <div class="meta-card">
+            <span class="meta-label">Questions with Curves</span>
+            <span id="question-count" class="meta-value"></span>
+          </div>
+        </div>
+      </header>
+
+      <section class="toolbar">
+        <label class="control">
+          <span>Question</span>
+          <select id="question-select"></select>
+        </label>
+        <label class="control">
+          <span>Filter</span>
+          <select id="filter-select">
+            <option value="all">All questions with curves</option>
+            <option value="comparable">Only different-path comparable</option>
+            <option value="single">Only single-path baseline</option>
+          </select>
+        </label>
+        <label class="control">
+          <span>Quick Jump</span>
+          <select id="preset-select">
+            <option value="">Choose a preset</option>
+          </select>
+        </label>
+        <button id="reset-button" class="ghost-button" type="button">Reset to story start</button>
+      </section>
+
+      <section id="metrics-cards" class="metrics-grid"></section>
+
+      <section id="selection-summary" class="selection-summary"></section>
+
+      <section class="story-section">
+        <div class="section-heading">
+          <h2>Story Mode</h2>
+          <p>四个场景，把“有没有分叉、何时分叉、分叉是否稳健”连成一条阅读路径。</p>
+        </div>
+        <div id="story-strip" class="story-strip"></div>
+      </section>
+
+      <main class="dashboard-grid">
+        <section class="panel panel-large">
+          <div class="panel-head">
+            <h3>View A · Question Scatter</h3>
+            <p>点击任一点，联动更新下面所有题内视图。</p>
+          </div>
+          <div id="overview-scatter" class="plot-frame"></div>
+        </section>
+
+        <section class="panel panel-large">
+          <div class="panel-head">
+            <h3>View B · Global Benchmark</h3>
+            <p>全局 `95% CI` 曲线，加上当前选中题的 same/different overlay。</p>
+          </div>
+          <div id="global-curve" class="plot-frame"></div>
+        </section>
+
+        <section class="panel panel-large">
+          <div class="panel-head">
+            <h3>View C · Selected Question Curve</h3>
+            <p>当前题目的 same-path 与 different-path 10-bin 曲线。</p>
+          </div>
+          <div id="question-curve" class="plot-frame"></div>
+        </section>
+
+        <section class="panel panel-large">
+          <div class="panel-head">
+            <h3>View D · Gap over Progress</h3>
+            <p>当前题 gap 与全局 mean gap 的对照，帮助判断“分叉从哪里开始站稳”。</p>
+          </div>
+          <div id="gap-curve" class="plot-frame"></div>
+        </section>
+
+        <section class="panel panel-text">
+          <div class="panel-head">
+            <h3>View E · Case Notes</h3>
+            <p>如果该题有额外案例资产，这里展示 prompt、结论和代表性 pair。</p>
+          </div>
+          <div id="case-notes" class="notes-panel"></div>
+        </section>
+
+        <section class="panel panel-pca">
+          <div class="panel-head">
+            <h3>View F · Pair Trajectory PCA</h3>
+            <p>仅对带案例资产的题开放；展示 same-path 与 different-path 代表对的 PC1-PC2 轨迹。</p>
+          </div>
+          <div id="pca-gallery" class="pca-gallery"></div>
+        </section>
+      </main>
+
+      <footer class="footer-note">
+        <p>
+          前端图形使用 Plotly.js CDN。若运行环境不能访问外网，可将 `plotly.min.js` 本地化到
+          `vis/static/` 并修改这个页面的 script 引用。
+        </p>
+      </footer>
+    </div>
+
+    <script src="./app.js"></script>
+  </body>
+</html>
